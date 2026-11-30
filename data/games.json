@@ -1,0 +1,56 @@
+[
+  {
+    "title": "Clair Obscur: Expedition 33",
+    "series": null,
+    "hours": 55,
+    "difficulty": 9,
+    "interest": 10,
+    "online_required": false,
+    "done": true
+  },
+  {
+    "title": "Cyberpunk 2077",
+    "series": null,
+    "hours": 140,
+    "difficulty": 5,
+    "interest": 10,
+    "online_required": false,
+    "done": true
+  },
+  {
+    "title": "Atomic Heart",
+    "series": null,
+    "hours": 30,
+    "difficulty": 6,
+    "interest": 8,
+    "online_required": false,
+    "done": false
+  },
+  {
+    "title": "Resident Evil 2",
+    "series": "Resident Evil",
+    "hours": 15,
+    "difficulty": 6,
+    "interest": 9,
+    "online_required": false,
+    "done": false
+  },
+  {
+    "title": "Resident Evil 4",
+    "series": "Resident Evil",
+    "hours": 20,
+    "difficulty": 7,
+    "interest": 9,
+    "online_required": false,
+    "done": false
+  },
+  {
+    "title": "Forza Horizon 5",
+    "series": "Forza Horizon",
+    "hours": 90,
+    "difficulty": 6,
+    "interest": 8,
+    "online_required": false,
+    "done": false
+  }
+]

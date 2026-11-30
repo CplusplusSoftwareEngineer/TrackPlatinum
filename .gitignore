@@ -1,0 +1,7 @@
+build/
+*.o
+*.obj
+*.exe
+tracker
+.vs/
+.DS_Store
