@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <set>
 #include "../third_party/nlohmann/json.hpp"
 
 using json = nlohmann::json;
@@ -13,8 +14,13 @@ struct Game {
     int hours;
     int difficulty;
     int interest;
+    int atmosphere;
     bool online_required;
-    bool is_free_to_play;  
+    bool is_free_to_play;
+    bool has_voice_chat;
+    int missables;
+    int playthroughs;
+    int grind_hours;
     bool done;
 };
 
@@ -42,26 +48,52 @@ std::vector<Game> loadGames(const std::string& path) {
         g.hours = item.value("hours", 0);
         g.difficulty = item.value("difficulty", 0);
         g.interest = item.value("interest", 0);
+        g.atmosphere = item.value("atmosphere", 5);
         g.online_required = item.value("online_required", false);
         g.is_free_to_play = item.value("is_free_to_play", false);
+        g.has_voice_chat = item.value("has_voice_chat", false);
+        g.missables = item.value("missables", 0);
+        g.playthroughs = item.value("playthroughs", 1);
+        g.grind_hours = item.value("grind_hours", 0);
         g.done = item.value("done", false);
         games.push_back(g);
     }
     return games;
 }
 
-double calculateScore(const Game& g) {
+std::set<std::string> getCompletedSeries(const std::vector<Game>& games) {
+    std::set<std::string> completed;
+    for (const auto& g : games) {
+        if (g.done && !g.series.empty()) {
+            completed.insert(g.series);
+        }
+    }
+    return completed;
+}
+
+double calculateScore(const Game& g, const std::set<std::string>& completed_series) {
     if (g.done) return -1.0;
     
-    if (g.online_required && g.is_free_to_play) return 0.0;
+    double effective_hours = g.hours * g.playthroughs + g.grind_hours;
     
-    double base_score = (g.interest * 10.0) / (g.hours + g.difficulty * 5.0);
+    double score = (g.interest * 10.0 + g.atmosphere * 5.0) / 
+                   (effective_hours + g.difficulty * 5.0 + g.missables * 3.0);
     
     if (g.online_required) {
-        base_score *= 0.7;
+        if (g.is_free_to_play) {
+            return 0.0;  
+        } else if (g.has_voice_chat) {
+            score *= 0.5; 
+        } else {
+            score *= 0.8; 
+        }
     }
     
-    return base_score;
+    if (!g.series.empty() && completed_series.count(g.series) > 0) {
+        score *= 1.5;
+    }
+    
+    return score;
 }
 
 int main() {
@@ -74,24 +106,45 @@ int main() {
 
     std::cout << "Загружено игр: " << games.size() << "\n\n";
 
-    std::sort(games.begin(), games.end(), [](const Game& a, const Game& b) {
-        return calculateScore(a) > calculateScore(b);
+    std::set<std::string> completed_series = getCompletedSeries(games);
+
+    std::sort(games.begin(), games.end(), [&](const Game& a, const Game& b) {
+        return calculateScore(a, completed_series) > calculateScore(b, completed_series);
     });
 
     std::cout << "=== РЕКОМЕНДАЦИИ: что закрывать следующим ===\n\n";
 
     int rank = 1;
     for (const auto& g : games) {
-        double score = calculateScore(g);
+        double score = calculateScore(g, completed_series);
         if (score < 0) continue;
 
         std::cout << rank++ << ". " << g.title << "\n";
         std::cout << "   Скоринг: " << score << "\n";
         std::cout << "   Часы: " << g.hours << " | Сложность: " << g.difficulty << "/10 | Интерес: " << g.interest << "/10\n";
-        std::cout << "   Онлайн: " << (g.online_required ? "есть" : "нет");
+        std::cout << "   Атмосфера: " << g.atmosphere << "/10\n";
+        
         if (g.online_required) {
-            std::cout << " (" << (g.is_free_to_play ? "бесплатная" : "платная") << ")";
+            std::cout << "   Онлайн: есть";
+            if (g.is_free_to_play) {
+                std::cout << " (бесплатная)";
+            }
+            if (g.has_voice_chat) {
+                std::cout << " с голосовым чатом";
+            }
+            std::cout << "\n";
         }
-        std::cout << "\n\n";
+        
+        if (g.missables > 0) {
+            std::cout << "   Миссаблы: " << g.missables << "\n";
+        }
+        if (g.playthroughs > 1) {
+            std::cout << "   Прохождений: " << g.playthroughs << "\n";
+        }
+        if (g.grind_hours > 0) {
+            std::cout << "   Гринд: " << g.grind_hours << " ч\n";
+        }
+        
+        std::cout << "\n";
     }
 }
