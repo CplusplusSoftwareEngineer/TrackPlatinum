@@ -12,7 +12,7 @@
     "title": "Cyberpunk 2077",
     "series": null,
     "hours": 140,
-    "difficulty": 5,
+    "difficulty": 7,
     "interest": 10,
     "online_required": false,
     "done": true
@@ -21,7 +21,7 @@
     "title": "Atomic Heart",
     "series": null,
     "hours": 30,
-    "difficulty": 6,
+    "difficulty": 7,
     "interest": 8,
     "online_required": false,
     "done": false
@@ -30,7 +30,7 @@
     "title": "Resident Evil 2",
     "series": "Resident Evil",
     "hours": 15,
-    "difficulty": 6,
+    "difficulty": 8,
     "interest": 9,
     "online_required": false,
     "done": false
@@ -38,8 +38,8 @@
   {
     "title": "Resident Evil 4",
     "series": "Resident Evil",
-    "hours": 20,
-    "difficulty": 7,
+    "hours": 40,
+    "difficulty": 8,
     "interest": 9,
     "online_required": false,
     "done": false
@@ -48,9 +48,33 @@
     "title": "Forza Horizon 5",
     "series": "Forza Horizon",
     "hours": 90,
-    "difficulty": 6,
-    "interest": 8,
+    "difficulty": 8.5,
+    "interest": 9,
     "online_required": false,
     "done": false
-  }
+  },
+
+
+
+{
+  "title": "Red Dead Redemption 2",
+  "series": null,
+  "hours": 80,
+  "difficulty": 9,
+  "interest": 10,
+  "online_required": true,
+  "is_free_to_play": false,
+  "done": false
+},
+
+
+{
+  "title": "Counter-Strike 2",
+  "hours": 200,
+  "difficulty": 1,
+  "interest": 0,
+  "online_required": true,
+  "is_free_to_play": true,
+  "done": false
+}
 ]
