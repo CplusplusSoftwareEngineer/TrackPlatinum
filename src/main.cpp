@@ -32,6 +32,11 @@ struct Game {
     bool done;
 };
 
+#include <filesystem>
+#include <chrono>
+
+namespace fs = std::filesystem;
+
 std::string exec(const char* cmd) {
     std::array<char, 128> buffer;
     std::string result;
@@ -45,16 +50,43 @@ std::string exec(const char* cmd) {
     return result;
 }
 
+bool isCacheFresh(const std::string& path) {
+    if (!fs::exists(path)) return false;
+    auto ftime = fs::last_write_time(path);
+    auto now = std::filesystem::file_time_type::clock::now();
+    auto age = std::chrono::duration_cast<std::chrono::hours>(now - ftime);
+    return age.count() < 24;
+}
+
+std::string fetchWithCache(const std::string& url, const std::string& cache_path) {
+    if (isCacheFresh(cache_path)) {
+        std::ifstream file(cache_path);
+        std::string content((std::istreambuf_iterator<char>(file)),
+                            std::istreambuf_iterator<char>());
+        return content;
+    }
+    
+    std::string cmd = "curl -s \"" + url + "\"";
+    std::string result = exec(cmd.c_str());
+    
+    std::ofstream out(cache_path);
+    out << result;
+    out.close();
+    
+    return result;
+}
+
 void printSteamAchievements(uint32_t appid, const std::string& game_title) {
     std::cout << "\n=== " << game_title << " (AppID: " << appid << ") ===\n";
     
     std::string schema_url = "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key=" + STEAM_API_KEY + "&appid=" + std::to_string(appid) + "&l=russian";
-    std::string schema_cmd = "curl -s \"" + schema_url + "\"";
-    std::string schema_json_str = exec(schema_cmd.c_str());
-
     std::string player_url = "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key=" + STEAM_API_KEY + "&steamid=" + STEAM_ID + "&appid=" + std::to_string(appid) + "&l=russian";
-    std::string player_cmd = "curl -s \"" + player_url + "\"";
-    std::string player_json_str = exec(player_cmd.c_str());
+    
+    std::string schema_cache = "cache/" + std::to_string(appid) + "_schema.json";
+    std::string player_cache = "cache/" + std::to_string(appid) + "_player.json";
+    
+    std::string schema_json_str = fetchWithCache(schema_url, schema_cache);
+    std::string player_json_str = fetchWithCache(player_url, player_cache);
 
     try {
         json schema_data = json::parse(schema_json_str);
@@ -72,7 +104,6 @@ void printSteamAchievements(uint32_t appid, const std::string& game_title) {
             std::set<std::string> unlocked_names;
             if (player_data["playerstats"].contains("achievements")) {
                 std::vector<json> player_achievements = player_data["playerstats"]["achievements"];
-                
                 for (const auto& pa : player_achievements) {
                     if (pa.contains("apiname") && pa.value("achieved", 0) == 1) {
                         unlocked_names.insert(pa["apiname"].get<std::string>());
@@ -92,7 +123,6 @@ void printSteamAchievements(uint32_t appid, const std::string& game_title) {
                 if (!ach.contains("name")) continue;
                 
                 std::string api_name = ach["name"].get<std::string>();
-                
                 std::string display_name = ach.value("displayName", "Без названия");
                 std::string desc = ach.value("description", "Нет описания");
                 bool is_hidden = ach.value("hidden", 0) == 1;
@@ -121,6 +151,8 @@ void printSteamAchievements(uint32_t appid, const std::string& game_title) {
         std::cerr << "Ошибка: " << e.what() << "\n";
     }
 }
+
+
 
 std::vector<Game> loadGames(const std::string& path) {
     std::ifstream file(path);
@@ -244,4 +276,5 @@ int main() {
             std::cout << "AppID не указан, пропускаем Steam API.\n";
         }
     }
+
 }

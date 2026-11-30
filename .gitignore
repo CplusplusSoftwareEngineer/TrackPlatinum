@@ -2,6 +2,7 @@ build/
 *.o
 *.obj
 *.exe
+cache/
 tracker
 .vs/
 .DS_Store
