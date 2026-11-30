@@ -199,8 +199,6 @@ int main() {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-
-    // Шрифт с кириллицей: сначала наш в проекте, потом системный маков
     ImGuiIO& io = ImGui::GetIO();
     const char* font_candidates[] = {
         "third_party/fonts/DejaVuSans.ttf",
@@ -250,7 +248,6 @@ int main() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        // Левое окно — рекомендации
         ImGui::Begin("Рекомендации", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
         for (int i = 0; i < (int)recommendations.size(); i++) {
             const auto& g = recommendations[i];
@@ -261,7 +258,6 @@ int main() {
         }
         ImGui::End();
 
-        // Правое окно — ачивки выбранной игры
         if (selected_game >= 0 && selected_game < (int)recommendations.size()) {
             const auto& g = recommendations[selected_game];
             ImGui::Begin(g.title.c_str());
