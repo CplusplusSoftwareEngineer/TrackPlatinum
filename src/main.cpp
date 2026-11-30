@@ -301,6 +301,71 @@ std::string detectPlayMode(const std::vector<SessionInfo>& sessions) {
         return "Перерыв";
     }
 }
+
+struct Achievement {
+    std::string name;
+    std::string description;
+    bool is_hidden;
+    bool unlocked;
+};
+
+std::vector<Achievement> loadAchievements(uint32_t appid) {
+    std::vector<Achievement> achievements;
+    
+    std::string schema_cache = "cache/" + std::to_string(appid) + "_schema.json";
+    std::string player_cache = "cache/" + std::to_string(appid) + "_player.json";
+    
+    if (!fs::exists(schema_cache) || !fs::exists(player_cache)) {
+        return achievements;
+    }
+    
+    try {
+        std::ifstream schema_file(schema_cache);
+        std::ifstream player_file(player_cache);
+        
+        std::string schema_str((std::istreambuf_iterator<char>(schema_file)),
+                               std::istreambuf_iterator<char>());
+        std::string player_str((std::istreambuf_iterator<char>(player_file)),
+                               std::istreambuf_iterator<char>());
+        
+        json schema_data = json::parse(schema_str);
+        json player_data = json::parse(player_str);
+        
+        if (!schema_data.contains("game") || !player_data.contains("playerstats")) {
+            return achievements;
+        }
+        
+        std::set<std::string> unlocked_names;
+        if (player_data["playerstats"].contains("achievements")) {
+            for (const auto& pa : player_data["playerstats"]["achievements"]) {
+                if (pa.contains("apiname") && pa.value("achieved", 0) == 1) {
+                    unlocked_names.insert(pa["apiname"].get<std::string>());
+                }
+            }
+        }
+        
+        if (schema_data["game"].contains("availableGameStats") &&
+            schema_data["game"]["availableGameStats"].contains("achievements")) {
+            for (const auto& ach : schema_data["game"]["availableGameStats"]["achievements"]) {
+                if (!ach.contains("name")) continue;
+                
+                Achievement a;
+                a.name = ach.value("displayName", "Без названия");
+                a.description = ach.value("description", "");
+                a.is_hidden = ach.value("hidden", 0) == 1;
+                a.unlocked = unlocked_names.count(ach["name"].get<std::string>()) > 0;
+                
+                achievements.push_back(a);
+            }
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Ошибка загрузки ачивок: " << e.what() << "\n";
+    }
+    
+    return achievements;
+}
+
+
 int main() {
     std::vector<Game> games = loadGames("data/games.json");
 

@@ -1,0 +1,294 @@
+#include <iostream>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <set>
+#include <array>
+#include <memory>
+#include <stdexcept>
+#include <filesystem>
+#include <chrono>
+
+#include "imgui.h"
+#include "backends/imgui_impl_glfw.h"
+#include "backends/imgui_impl_opengl3.h"
+#include <GLFW/glfw3.h>
+
+#include "../third_party/nlohmann/json.hpp"
+
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+const std::string STEAM_API_KEY = "725A0713BD2DBA1228F7704879BF3329";
+const std::string STEAM_ID = "76561199624053098";
+
+struct Game {
+    std::string title;
+    std::string series;
+    std::string genre;
+    uint32_t appid;
+    int hours;
+    int difficulty;
+    int interest;
+    int atmosphere;
+    bool online_required;
+    bool is_free_to_play;
+    bool has_voice_chat;
+    int missables;
+    int playthroughs;
+    int grind_hours;
+    bool done;
+};
+
+struct Achievement {
+    std::string name;
+    std::string description;
+    bool is_hidden;
+    bool unlocked;
+};
+
+std::string exec(const char* cmd) {
+    std::array<char, 128> buffer;
+    std::string result;
+    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(cmd, "r"), pclose);
+    if (!pipe) throw std::runtime_error("popen() failed!");
+    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
+        result += buffer.data();
+    }
+    return result;
+}
+
+bool isCacheFresh(const std::string& path) {
+    if (!fs::exists(path)) return false;
+    auto ftime = fs::last_write_time(path);
+    auto now = std::filesystem::file_time_type::clock::now();
+    auto age = std::chrono::duration_cast<std::chrono::hours>(now - ftime);
+    return age.count() < 24;
+}
+
+std::string fetchWithCache(const std::string& url, const std::string& cache_path) {
+    if (isCacheFresh(cache_path)) {
+        std::ifstream file(cache_path);
+        std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        return content;
+    }
+    std::string cmd = "curl -s \"" + url + "\"";
+    std::string result = exec(cmd.c_str());
+    std::ofstream out(cache_path);
+    out << result;
+    out.close();
+    return result;
+}
+
+std::vector<Achievement> loadAchievements(uint32_t appid) {
+    std::vector<Achievement> achievements;
+    std::string schema_cache = "cache/" + std::to_string(appid) + "_schema.json";
+    std::string player_cache = "cache/" + std::to_string(appid) + "_player.json";
+    
+    if (!fs::exists(schema_cache) || !fs::exists(player_cache)) return achievements;
+    
+    try {
+        std::ifstream schema_file(schema_cache);
+        std::ifstream player_file(player_cache);
+        std::string schema_str((std::istreambuf_iterator<char>(schema_file)), std::istreambuf_iterator<char>());
+        std::string player_str((std::istreambuf_iterator<char>(player_file)), std::istreambuf_iterator<char>());
+        
+        json schema_data = json::parse(schema_str);
+        json player_data = json::parse(player_str);
+        
+        if (!schema_data.contains("game") || !player_data.contains("playerstats")) return achievements;
+        
+        std::set<std::string> unlocked_names;
+        if (player_data["playerstats"].contains("achievements")) {
+            for (const auto& pa : player_data["playerstats"]["achievements"]) {
+                if (pa.contains("apiname") && pa.value("achieved", 0) == 1) {
+                    unlocked_names.insert(pa["apiname"].get<std::string>());
+                }
+            }
+        }
+        
+        if (schema_data["game"].contains("availableGameStats") && schema_data["game"]["availableGameStats"].contains("achievements")) {
+            for (const auto& ach : schema_data["game"]["availableGameStats"]["achievements"]) {
+                if (!ach.contains("name")) continue;
+                Achievement a;
+                a.name = ach.value("displayName", "Без названия");
+                a.description = ach.value("description", "");
+                a.is_hidden = ach.value("hidden", 0) == 1;
+                a.unlocked = unlocked_names.count(ach["name"].get<std::string>()) > 0;
+                achievements.push_back(a);
+            }
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Ошибка загрузки ачивок: " << e.what() << "\n";
+    }
+    return achievements;
+}
+
+std::vector<Game> loadGames(const std::string& path) {
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        std::cerr << "Не удалось открыть файл: " << path << "\n";
+        return {};
+    }
+    json data;
+    file >> data;
+    std::vector<Game> games;
+    for (const auto& item : data) {
+        Game g;
+        g.title = item.value("title", "");
+        if (item.contains("series") && !item["series"].is_null()) g.series = item["series"].get<std::string>();
+        else g.series = "";
+        g.genre = item.value("genre", "");
+        g.appid = item.value("appid", (uint32_t)0);
+        g.hours = item.value("hours", 0);
+        g.difficulty = item.value("difficulty", 0);
+        g.interest = item.value("interest", 0);
+        g.atmosphere = item.value("atmosphere", 5);
+        g.online_required = item.value("online_required", false);
+        g.is_free_to_play = item.value("is_free_to_play", false);
+        g.has_voice_chat = item.value("has_voice_chat", false);
+        g.missables = item.value("missables", 0);
+        g.playthroughs = item.value("playthroughs", 1);
+        g.grind_hours = item.value("grind_hours", 0);
+        g.done = item.value("done", false);
+        games.push_back(g);
+    }
+    return games;
+}
+
+std::set<std::string> getCompletedSeries(const std::vector<Game>& games) {
+    std::set<std::string> completed;
+    for (const auto& g : games) {
+        if (g.done && !g.series.empty()) completed.insert(g.series);
+    }
+    return completed;
+}
+
+double calculateScore(const Game& g, const std::set<std::string>& completed_series) {
+    if (g.done) return -1.0;
+    double effective_hours = g.hours * g.playthroughs + g.grind_hours;
+    double score = (g.interest * 10.0 + g.atmosphere * 5.0) / (effective_hours + g.difficulty * 5.0 + g.missables * 3.0);
+    if (g.online_required) {
+        if (g.is_free_to_play) return 0.0;
+        else if (g.has_voice_chat) score *= 0.5;
+        else score *= 0.8;
+    }
+    if (!g.series.empty() && completed_series.count(g.series) > 0) score *= 1.5;
+    return score;
+}
+
+bool isGenreStreak(const std::vector<Game>& recommendations, const std::string& genre) {
+    if (recommendations.size() < 2) return false;
+    return recommendations[recommendations.size() - 1].genre == genre && recommendations[recommendations.size() - 2].genre == genre;
+}
+
+int main() {
+    if (!glfwInit()) { std::cerr << "Failed to initialize GLFW\n"; return 1; }
+
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+
+    GLFWwindow* window = glfwCreateWindow(1280, 720, "TrackPlatinum", nullptr, nullptr);
+    if (!window) { std::cerr << "Failed to create window\n"; glfwTerminate(); return 1; }
+
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(1);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+    const char* font_path = "third_party/fonts/DejaVuSans.ttf";
+    if (fs::exists(font_path)) {
+        ImFont* font = io.Fonts->AddFontFromFileTTF(font_path, 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
+        if (!font) {
+            std::cerr << "Шрифт загружен, но кириллица не подтянулась\n";
+        }
+    } else {
+        std::cerr << "Шрифт не найден: " << font_path << "\n";
+    }
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 330");
+    ImGui::StyleColorsDark();
+
+    std::vector<Game> games = loadGames("data/games.json");
+    std::set<std::string> completed_series = getCompletedSeries(games);
+
+    std::sort(games.begin(), games.end(), [&](const Game& a, const Game& b) {
+        return calculateScore(a, completed_series) > calculateScore(b, completed_series);
+    });
+
+    std::vector<Game> recommendations;
+    for (const auto& g : games) {
+        double score = calculateScore(g, completed_series);
+        if (score <= 0) continue;
+        if (isGenreStreak(recommendations, g.genre)) continue;
+        recommendations.push_back(g);
+    }
+
+    int selected_game = -1;
+    std::vector<Achievement> current_achievements;
+
+    while (!glfwWindowShouldClose(window)) {
+        glfwPollEvents();
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        ImGui::Begin("Рекомендации", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+        for (int i = 0; i < recommendations.size(); i++) {
+            const auto& g = recommendations[i];
+            if (ImGui::Selectable(g.title.c_str(), selected_game == i)) {
+                selected_game = i;
+                current_achievements = loadAchievements(g.appid);
+            }
+        }
+        ImGui::End();
+
+        if (selected_game >= 0 && selected_game < recommendations.size()) {
+            const auto& g = recommendations[selected_game];
+            ImGui::Begin(g.title.c_str());
+            
+            ImGui::Text("Жанр: %s", g.genre.c_str());
+            ImGui::Text("Часы: %d | Сложность: %d/10 | Интерес: %d/10", g.hours, g.difficulty, g.interest);
+            ImGui::Separator();
+            
+            ImGui::Text("Ачивки (%zu):", current_achievements.size());
+            ImGui::BeginChild("AchievementsList");
+            for (const auto& ach : current_achievements) {
+                if (ach.unlocked) {
+                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "[✓] %s", ach.name.c_str());
+                } else {
+                    if (ach.is_hidden) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "[?] %s (СКРЫТА)", ach.name.c_str());
+                    } else {
+                        ImGui::Text("[ ] %s", ach.name.c_str());
+                    }
+                }
+                if (!ach.description.empty()) {
+                    ImGui::TextDisabled("    %s", ach.description.c_str());
+                }
+            }
+            ImGui::EndChild();
+            ImGui::End();
+        }
+
+        ImGui::Render();
+        int display_w, display_h;
+        glfwGetFramebufferSize(window, &display_w, &display_h);
+        glViewport(0, 0, display_w, display_h);
+        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        glfwSwapBuffers(window);
+    }
+
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    
+}
