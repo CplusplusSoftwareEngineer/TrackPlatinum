@@ -233,6 +233,74 @@ bool isGenreStreak(const std::vector<Game>& recommendations, const std::string& 
            recommendations[recommendations.size() - 2].genre == genre;
 }
 
+
+
+
+struct SessionInfo {
+    uint32_t appid;
+    std::string name;
+    int playtime_2weeks; 
+    int rtime_last_played; 
+};
+
+std::vector<SessionInfo> getRecentSessions() {
+    std::string url = "https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v1/?key=" + STEAM_API_KEY + "&steamid=" + STEAM_ID + "&format=json";
+    std::string cache_path = "cache/recent_sessions.json";
+    
+    std::string json_str = fetchWithCache(url, cache_path);
+    
+    std::vector<SessionInfo> sessions;
+    try {
+        json data = json::parse(json_str);
+        if (data.contains("response") && data["response"].contains("games")) {
+            for (const auto& game : data["response"]["games"]) {
+                SessionInfo s;
+                s.appid = game.value("appid", (uint32_t)0);
+                s.name = game.value("name", "");
+                s.playtime_2weeks = game.value("playtime_2weeks", 0);
+                s.rtime_last_played = game.value("rtime_last_played", 0);
+                sessions.push_back(s);
+            }
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Ошибка парсинга сессий: " << e.what() << "\n";
+    }
+    
+    return sessions;
+}
+
+std::string detectPlayMode(const std::vector<SessionInfo>& sessions) {
+    if (sessions.empty()) {
+        return "Перерыв";
+    }
+    
+    auto latest = std::max_element(sessions.begin(), sessions.end(), 
+        [](const SessionInfo& a, const SessionInfo& b) {
+            return a.rtime_last_played < b.rtime_last_played;
+        });
+    
+    auto now = std::chrono::system_clock::now();
+    auto now_time = std::chrono::system_clock::to_time_t(now);
+    auto hours_since = (now_time - latest->rtime_last_played) / 3600;
+    
+    int total_minutes = 0;
+    for (const auto& s : sessions) {
+        total_minutes += s.playtime_2weeks;
+    }
+    int avg_hours_per_day = total_minutes / (14 * 60); 
+    
+    if (hours_since < 24) {
+        if (avg_hours_per_day >= 5) {
+            return "Марафон";
+        } else {
+            return "В потоке";
+        }
+    } else if (hours_since < 72) {
+        return "В потоке";
+    } else {
+        return "Перерыв";
+    }
+}
 int main() {
     std::vector<Game> games = loadGames("data/games.json");
 
@@ -241,10 +309,40 @@ int main() {
         return 1;
     }
 
+    std::vector<SessionInfo> sessions = getRecentSessions();
+    std::string play_mode = detectPlayMode(sessions);
+    
+    std::cout << "=== РЕЖИМ ИГРЫ: " << play_mode << " ===\n";
+    if (!sessions.empty()) {
+        std::cout << "Последние 2 недели:\n";
+        for (const auto& s : sessions) {
+            std::cout << "  " << s.name << ": " << (s.playtime_2weeks / 60) << " ч\n";
+        }
+    } else {
+        std::cout << "Нет данных о недавних сессиях.\n";
+    }
+    std::cout << "\n";
+
     std::set<std::string> completed_series = getCompletedSeries(games);
 
     std::sort(games.begin(), games.end(), [&](const Game& a, const Game& b) {
-        return calculateScore(a, completed_series) > calculateScore(b, completed_series);
+        double score_a = calculateScore(a, completed_series);
+        double score_b = calculateScore(b, completed_series);
+        
+        if (play_mode == "В потоке") {
+            for (const auto& s : sessions) {
+                if (s.appid == a.appid) score_a *= 1.3;
+                if (s.appid == b.appid) score_b *= 1.3;
+            }
+        } else if (play_mode == "Перерыв") {
+            if (a.hours < 20) score_a *= 1.2;
+            if (b.hours < 20) score_b *= 1.2;
+        } else if (play_mode == "Марафон") {
+            if (a.hours > 50) score_a *= 1.2;
+            if (b.hours > 50) score_b *= 1.2;
+        }
+        
+        return score_a > score_b;
     });
 
     std::vector<Game> recommendations;
@@ -276,5 +374,4 @@ int main() {
             std::cout << "AppID не указан, пропускаем Steam API.\n";
         }
     }
-
 }
