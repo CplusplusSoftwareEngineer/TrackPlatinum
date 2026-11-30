@@ -2,6 +2,7 @@
   {
     "title": "Clair Obscur: Expedition 33",
     "series": null,
+    "genre": "JRPG",
     "hours": 55,
     "difficulty": 9,
     "interest": 10,
@@ -17,6 +18,7 @@
   {
     "title": "Cyberpunk 2077",
     "series": null,
+    "genre": "RPG",
     "hours": 140,
     "difficulty": 5,
     "interest": 10,
@@ -32,6 +34,7 @@
   {
     "title": "Red Dead Redemption 2",
     "series": null,
+    "genre": "Action-Adventure",
     "hours": 80,
     "difficulty": 7,
     "interest": 10,
@@ -47,6 +50,7 @@
   {
     "title": "Atomic Heart",
     "series": null,
+    "genre": "Shooter",
     "hours": 30,
     "difficulty": 6,
     "interest": 8,
@@ -62,6 +66,7 @@
   {
     "title": "Resident Evil 2",
     "series": "Resident Evil",
+    "genre": "Horror",
     "hours": 15,
     "difficulty": 6,
     "interest": 9,
@@ -77,6 +82,7 @@
   {
     "title": "Resident Evil 4",
     "series": "Resident Evil",
+    "genre": "Horror",
     "hours": 20,
     "difficulty": 7,
     "interest": 9,
@@ -92,6 +98,7 @@
   {
     "title": "Forza Horizon 5",
     "series": "Forza Horizon",
+    "genre": "Racing",
     "hours": 90,
     "difficulty": 6,
     "interest": 8,
@@ -107,6 +114,7 @@
   {
     "title": "Counter-Strike 2",
     "series": null,
+    "genre": "Shooter",
     "hours": 200,
     "difficulty": 9,
     "interest": 3,

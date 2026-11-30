@@ -11,6 +11,7 @@ using json = nlohmann::json;
 struct Game {
     std::string title;
     std::string series;
+    std::string genre;
     int hours;
     int difficulty;
     int interest;
@@ -45,6 +46,7 @@ std::vector<Game> loadGames(const std::string& path) {
             g.series = "";
         }
         
+        g.genre = item.value("genre", "");
         g.hours = item.value("hours", 0);
         g.difficulty = item.value("difficulty", 0);
         g.interest = item.value("interest", 0);
@@ -75,17 +77,16 @@ double calculateScore(const Game& g, const std::set<std::string>& completed_seri
     if (g.done) return -1.0;
     
     double effective_hours = g.hours * g.playthroughs + g.grind_hours;
-    
     double score = (g.interest * 10.0 + g.atmosphere * 5.0) / 
                    (effective_hours + g.difficulty * 5.0 + g.missables * 3.0);
     
     if (g.online_required) {
         if (g.is_free_to_play) {
-            return 0.0;  
+            return 0.0;
         } else if (g.has_voice_chat) {
-            score *= 0.5; 
+            score *= 0.5;
         } else {
-            score *= 0.8; 
+            score *= 0.8;
         }
     }
     
@@ -94,6 +95,12 @@ double calculateScore(const Game& g, const std::set<std::string>& completed_seri
     }
     
     return score;
+}
+
+bool isGenreStreak(const std::vector<Game>& recommendations, const std::string& genre) {
+    if (recommendations.size() < 2) return false;
+    return recommendations[recommendations.size() - 1].genre == genre &&
+           recommendations[recommendations.size() - 2].genre == genre;
 }
 
 int main() {
@@ -112,14 +119,26 @@ int main() {
         return calculateScore(a, completed_series) > calculateScore(b, completed_series);
     });
 
+    std::vector<Game> recommendations;
+    for (const auto& g : games) {
+        double score = calculateScore(g, completed_series);
+        if (score <= 0) continue;
+        
+        if (isGenreStreak(recommendations, g.genre)) {
+            continue;
+        }
+        
+        recommendations.push_back(g);
+    }
+
     std::cout << "=== РЕКОМЕНДАЦИИ: что закрывать следующим ===\n\n";
 
     int rank = 1;
-    for (const auto& g : games) {
+    for (const auto& g : recommendations) {
         double score = calculateScore(g, completed_series);
-        if (score < 0) continue;
 
         std::cout << rank++ << ". " << g.title << "\n";
+        std::cout << "   Жанр: " << g.genre << "\n";
         std::cout << "   Скоринг: " << score << "\n";
         std::cout << "   Часы: " << g.hours << " | Сложность: " << g.difficulty << "/10 | Интерес: " << g.interest << "/10\n";
         std::cout << "   Атмосфера: " << g.atmosphere << "/10\n";
