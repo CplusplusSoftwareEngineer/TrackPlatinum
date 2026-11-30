@@ -199,16 +199,25 @@ int main() {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-        ImGuiIO& io = ImGui::GetIO();
-    const char* font_path = "third_party/fonts/DejaVuSans.ttf";
-    if (fs::exists(font_path)) {
-        ImFont* font = io.Fonts->AddFontFromFileTTF(font_path, 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
-        if (!font) {
-            std::cerr << "Шрифт загружен, но кириллица не подтянулась\n";
+
+    // Шрифт с кириллицей: сначала наш в проекте, потом системный маков
+    ImGuiIO& io = ImGui::GetIO();
+    const char* font_candidates[] = {
+        "third_party/fonts/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    };
+    bool font_ok = false;
+    for (const char* f : font_candidates) {
+        if (fs::exists(f)) {
+            ImFont* font = io.Fonts->AddFontFromFileTTF(
+                f, 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
+            if (font) { font_ok = true; break; }
         }
-    } else {
-        std::cerr << "Шрифт не найден: " << font_path << "\n";
     }
+    if (!font_ok) {
+        std::cerr << "ВНИМАНИЕ: кириллица не загружена, будут знаки вопроса\n";
+    }
+
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
     ImGui::StyleColorsDark();
@@ -231,14 +240,19 @@ int main() {
     int selected_game = -1;
     std::vector<Achievement> current_achievements;
 
+    static char search_buf[256] = "";
+    static bool show_remaining_only = true;
+    static bool show_hidden_only = false;
+
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
+        // Левое окно — рекомендации
         ImGui::Begin("Рекомендации", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        for (int i = 0; i < recommendations.size(); i++) {
+        for (int i = 0; i < (int)recommendations.size(); i++) {
             const auto& g = recommendations[i];
             if (ImGui::Selectable(g.title.c_str(), selected_game == i)) {
                 selected_game = i;
@@ -247,29 +261,50 @@ int main() {
         }
         ImGui::End();
 
-        if (selected_game >= 0 && selected_game < recommendations.size()) {
+        // Правое окно — ачивки выбранной игры
+        if (selected_game >= 0 && selected_game < (int)recommendations.size()) {
             const auto& g = recommendations[selected_game];
             ImGui::Begin(g.title.c_str());
-            
+
+            int total = (int)current_achievements.size();
+            int unlocked = 0;
+            for (const auto& a : current_achievements) if (a.unlocked) unlocked++;
+            float progress = total > 0 ? (float)unlocked / total : 0.0f;
+
             ImGui::Text("Жанр: %s", g.genre.c_str());
             ImGui::Text("Часы: %d | Сложность: %d/10 | Интерес: %d/10", g.hours, g.difficulty, g.interest);
+            ImGui::ProgressBar(progress, ImVec2(0, 0), nullptr);
+            ImGui::SameLine();
+            ImGui::Text("%d/%d", unlocked, total);
             ImGui::Separator();
-            
-            ImGui::Text("Ачивки (%zu):", current_achievements.size());
+
+            ImGui::InputText("Поиск", search_buf, IM_ARRAYSIZE(search_buf));
+            ImGui::Checkbox("Только оставшиеся", &show_remaining_only);
+            ImGui::SameLine();
+            ImGui::Checkbox("Только скрытые", &show_hidden_only);
+            ImGui::Separator();
+
+            int shown = 0;
             ImGui::BeginChild("AchievementsList");
             for (const auto& ach : current_achievements) {
+                if (show_remaining_only && ach.unlocked) continue;
+                if (show_hidden_only && !ach.is_hidden) continue;
+                if (search_buf[0] && std::string(ach.name).find(search_buf) == std::string::npos) continue;
+
+                shown++;
                 if (ach.unlocked) {
-                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "[✓] %s", ach.name.c_str());
+                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "[OK] %s", ach.name.c_str());
+                } else if (ach.is_hidden) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "[??] %s (СКРЫТА)", ach.name.c_str());
                 } else {
-                    if (ach.is_hidden) {
-                        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "[?] %s (СКРЫТА)", ach.name.c_str());
-                    } else {
-                        ImGui::Text("[ ] %s", ach.name.c_str());
-                    }
+                    ImGui::Text("[  ] %s", ach.name.c_str());
                 }
                 if (!ach.description.empty()) {
                     ImGui::TextDisabled("    %s", ach.description.c_str());
                 }
+            }
+            if (shown == 0) {
+                ImGui::TextDisabled("Ничего не найдено по текущим фильтрам.");
             }
             ImGui::EndChild();
             ImGui::End();
@@ -290,5 +325,5 @@ int main() {
     ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
-    
+   
 }
