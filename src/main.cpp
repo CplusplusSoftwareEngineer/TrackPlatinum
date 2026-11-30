@@ -4,14 +4,21 @@
 #include <vector>
 #include <algorithm>
 #include <set>
+#include <array>
+#include <memory>
+#include <stdexcept>
 #include "../third_party/nlohmann/json.hpp"
 
 using json = nlohmann::json;
+
+const std::string STEAM_API_KEY = "725A0713BD2DBA1228F7704879BF3329";
+const std::string STEAM_ID = "76561199624053098";
 
 struct Game {
     std::string title;
     std::string series;
     std::string genre;
+    uint32_t appid;
     int hours;
     int difficulty;
     int interest;
@@ -24,6 +31,96 @@ struct Game {
     int grind_hours;
     bool done;
 };
+
+std::string exec(const char* cmd) {
+    std::array<char, 128> buffer;
+    std::string result;
+    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(cmd, "r"), pclose);
+    if (!pipe) {
+        throw std::runtime_error("popen() failed!");
+    }
+    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
+        result += buffer.data();
+    }
+    return result;
+}
+
+void printSteamAchievements(uint32_t appid, const std::string& game_title) {
+    std::cout << "\n=== " << game_title << " (AppID: " << appid << ") ===\n";
+    
+    std::string schema_url = "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key=" + STEAM_API_KEY + "&appid=" + std::to_string(appid) + "&l=russian";
+    std::string schema_cmd = "curl -s \"" + schema_url + "\"";
+    std::string schema_json_str = exec(schema_cmd.c_str());
+
+    std::string player_url = "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key=" + STEAM_API_KEY + "&steamid=" + STEAM_ID + "&appid=" + std::to_string(appid) + "&l=russian";
+    std::string player_cmd = "curl -s \"" + player_url + "\"";
+    std::string player_json_str = exec(player_cmd.c_str());
+
+    try {
+        json schema_data = json::parse(schema_json_str);
+        json player_data = json::parse(player_json_str);
+
+        if (schema_data.contains("game") && player_data.contains("playerstats") && player_data["playerstats"].value("success", false)) {
+            if (!schema_data["game"].contains("availableGameStats") || 
+                !schema_data["game"]["availableGameStats"].contains("achievements")) {
+                std::cout << "У этой игры нет ачивок в Steam.\n";
+                return;
+            }
+
+            std::vector<json> all_achievements = schema_data["game"]["availableGameStats"]["achievements"];
+            
+            std::set<std::string> unlocked_names;
+            if (player_data["playerstats"].contains("achievements")) {
+                std::vector<json> player_achievements = player_data["playerstats"]["achievements"];
+                
+                for (const auto& pa : player_achievements) {
+                    if (pa.contains("apiname") && pa.value("achieved", 0) == 1) {
+                        unlocked_names.insert(pa["apiname"].get<std::string>());
+                    }
+                }
+            }
+
+            int total = all_achievements.size();
+            int remaining = 0;
+            int hidden_remaining = 0;
+
+            std::cout << "Всего ачивок: " << total << "\n";
+            std::cout << "Открыто: " << unlocked_names.size() << "\n";
+            
+            std::cout << "\nОставшиеся ачивки:\n";
+            for (const auto& ach : all_achievements) {
+                if (!ach.contains("name")) continue;
+                
+                std::string api_name = ach["name"].get<std::string>();
+                
+                std::string display_name = ach.value("displayName", "Без названия");
+                std::string desc = ach.value("description", "Нет описания");
+                bool is_hidden = ach.value("hidden", 0) == 1;
+
+                if (unlocked_names.find(api_name) == unlocked_names.end()) {
+                    remaining++;
+                    std::cout << "  [ ] " << display_name;
+                    if (is_hidden) {
+                        std::cout << " (СКРЫТА)";
+                        hidden_remaining++;
+                    }
+                    std::cout << "\n      " << desc << "\n";
+                }
+            }
+            
+            int unlocked = total - remaining;
+            std::cout << "\nПрогресс: " << unlocked << "/" << total << " (осталось: " << remaining;
+            if (hidden_remaining > 0) {
+                std::cout << ", из них скрытых: " << hidden_remaining;
+            }
+            std::cout << ")\n";
+        } else {
+            std::cout << "Не удалось получить данные. Проверь профиль Steam и AppID.\n";
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Ошибка: " << e.what() << "\n";
+    }
+}
 
 std::vector<Game> loadGames(const std::string& path) {
     std::ifstream file(path);
@@ -47,6 +144,7 @@ std::vector<Game> loadGames(const std::string& path) {
         }
         
         g.genre = item.value("genre", "");
+        g.appid = item.value("appid", (uint32_t)0);
         g.hours = item.value("hours", 0);
         g.difficulty = item.value("difficulty", 0);
         g.interest = item.value("interest", 0);
@@ -111,8 +209,6 @@ int main() {
         return 1;
     }
 
-    std::cout << "Загружено игр: " << games.size() << "\n\n";
-
     std::set<std::string> completed_series = getCompletedSeries(games);
 
     std::sort(games.begin(), games.end(), [&](const Game& a, const Game& b) {
@@ -131,39 +227,21 @@ int main() {
         recommendations.push_back(g);
     }
 
-    std::cout << "=== РЕКОМЕНДАЦИИ: что закрывать следующим ===\n\n";
-
+    std::cout << "=== РЕКОМЕНДАЦИИ ===\n\n";
     int rank = 1;
     for (const auto& g : recommendations) {
         double score = calculateScore(g, completed_series);
+        std::cout << rank++ << ". " << g.title << " (жанр: " << g.genre << ", скор: " << score << ")\n";
+    }
 
-        std::cout << rank++ << ". " << g.title << "\n";
-        std::cout << "   Жанр: " << g.genre << "\n";
-        std::cout << "   Скоринг: " << score << "\n";
-        std::cout << "   Часы: " << g.hours << " | Сложность: " << g.difficulty << "/10 | Интерес: " << g.interest << "/10\n";
-        std::cout << "   Атмосфера: " << g.atmosphere << "/10\n";
-        
-        if (g.online_required) {
-            std::cout << "   Онлайн: есть";
-            if (g.is_free_to_play) {
-                std::cout << " (бесплатная)";
-            }
-            if (g.has_voice_chat) {
-                std::cout << " с голосовым чатом";
-            }
-            std::cout << "\n";
+    std::cout << "\n\n=== ДЕТАЛЬНАЯ ИНФОРМАЦИЯ ОБ АЧИВКАХ ===\n";
+    
+    for (const auto& g : recommendations) {
+        if (g.appid > 0) {
+            printSteamAchievements(g.appid, g.title);
+        } else {
+            std::cout << "\n=== " << g.title << " ===\n";
+            std::cout << "AppID не указан, пропускаем Steam API.\n";
         }
-        
-        if (g.missables > 0) {
-            std::cout << "   Миссаблы: " << g.missables << "\n";
-        }
-        if (g.playthroughs > 1) {
-            std::cout << "   Прохождений: " << g.playthroughs << "\n";
-        }
-        if (g.grind_hours > 0) {
-            std::cout << "   Гринд: " << g.grind_hours << " ч\n";
-        }
-        
-        std::cout << "\n";
     }
 }
