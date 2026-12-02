@@ -64,7 +64,7 @@ bool isCacheFresh(const std::string& path) {
     auto ftime = fs::last_write_time(path);
     auto now = std::filesystem::file_time_type::clock::now();
     auto age = std::chrono::duration_cast<std::chrono::hours>(now - ftime);
-    return age.count() < 24;
+    return age.count() < 0.17;
 }
 
 std::string fetchWithCache(const std::string& url, const std::string& cache_path) {
@@ -83,17 +83,18 @@ std::string fetchWithCache(const std::string& url, const std::string& cache_path
 
 std::vector<Achievement> loadAchievements(uint32_t appid) {
     std::vector<Achievement> achievements;
+    
+    std::string schema_url = "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/?key=" + STEAM_API_KEY + "&appid=" + std::to_string(appid) + "&l=russian";
+    std::string player_url = "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key=" + STEAM_API_KEY + "&steamid=" + STEAM_ID + "&appid=" + std::to_string(appid) + "&l=russian";
+    
     std::string schema_cache = "cache/" + std::to_string(appid) + "_schema.json";
     std::string player_cache = "cache/" + std::to_string(appid) + "_player.json";
     
-    if (!fs::exists(schema_cache) || !fs::exists(player_cache)) return achievements;
+    // fetchWithCache сам решит: взять из кэша или запросить у Steam
+    std::string schema_str = fetchWithCache(schema_url, schema_cache);
+    std::string player_str = fetchWithCache(player_url, player_cache);
     
     try {
-        std::ifstream schema_file(schema_cache);
-        std::ifstream player_file(player_cache);
-        std::string schema_str((std::istreambuf_iterator<char>(schema_file)), std::istreambuf_iterator<char>());
-        std::string player_str((std::istreambuf_iterator<char>(player_file)), std::istreambuf_iterator<char>());
-        
         json schema_data = json::parse(schema_str);
         json player_data = json::parse(player_str);
         
@@ -120,7 +121,7 @@ std::vector<Achievement> loadAchievements(uint32_t appid) {
             }
         }
     } catch (const std::exception& e) {
-        std::cerr << "Ошибка загрузки ачивок: " << e.what() << "\n";
+        std::cerr << "Ошибка загрузки ачивок AppID " << appid << ": " << e.what() << "\n";
     }
     return achievements;
 }
@@ -261,6 +262,14 @@ int main() {
         if (selected_game >= 0 && selected_game < (int)recommendations.size()) {
             const auto& g = recommendations[selected_game];
             ImGui::Begin(g.title.c_str());
+            if (ImGui::Button("Обновить данные")) {
+                std::string schema_cache = "cache/" + std::to_string(g.appid) + "_schema.json";
+                std::string player_cache = "cache/" + std::to_string(g.appid) + "_player.json";
+                fs::remove(schema_cache);
+                fs::remove(player_cache);
+                current_achievements = loadAchievements(g.appid);
+            }
+            ImGui::Separator();
 
             int total = (int)current_achievements.size();
             int unlocked = 0;
