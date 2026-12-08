@@ -29,6 +29,7 @@ struct Game {
     std::string genre;
     uint32_t appid;
     int hours;
+    double steam_hours;
     int difficulty;
     int interest;
     int atmosphere;
@@ -63,8 +64,8 @@ bool isCacheFresh(const std::string& path) {
     if (!fs::exists(path)) return false;
     auto ftime = fs::last_write_time(path);
     auto now = std::filesystem::file_time_type::clock::now();
-    auto age = std::chrono::duration_cast<std::chrono::hours>(now - ftime);
-    return age.count() < 0.17;
+    auto age_minutes = std::chrono::duration_cast<std::chrono::minutes>(now - ftime).count();
+    return age_minutes < 10;
 }
 
 std::string fetchWithCache(const std::string& url, const std::string& cache_path) {
@@ -90,7 +91,6 @@ std::vector<Achievement> loadAchievements(uint32_t appid) {
     std::string schema_cache = "cache/" + std::to_string(appid) + "_schema.json";
     std::string player_cache = "cache/" + std::to_string(appid) + "_player.json";
     
-    // fetchWithCache сам решит: взять из кэша или запросить у Steam
     std::string schema_str = fetchWithCache(schema_url, schema_cache);
     std::string player_str = fetchWithCache(player_url, player_cache);
     
@@ -153,6 +153,7 @@ std::vector<Game> loadGames(const std::string& path) {
         g.playthroughs = item.value("playthroughs", 1);
         g.grind_hours = item.value("grind_hours", 0);
         g.done = item.value("done", false);
+        g.steam_hours = 0;
         games.push_back(g);
     }
     return games;
@@ -168,7 +169,8 @@ std::set<std::string> getCompletedSeries(const std::vector<Game>& games) {
 
 double calculateScore(const Game& g, const std::set<std::string>& completed_series) {
     if (g.done) return -1.0;
-    double effective_hours = g.hours * g.playthroughs + g.grind_hours;
+    double hours_left = std::max(0.0, (double)g.hours - g.steam_hours);
+    double effective_hours = hours_left * g.playthroughs + g.grind_hours;
     double score = (g.interest * 10.0 + g.atmosphere * 5.0) / (effective_hours + g.difficulty * 5.0 + g.missables * 3.0);
     if (g.online_required) {
         if (g.is_free_to_play) return 0.0;
@@ -182,6 +184,42 @@ double calculateScore(const Game& g, const std::set<std::string>& completed_seri
 bool isGenreStreak(const std::vector<Game>& recommendations, const std::string& genre) {
     if (recommendations.size() < 2) return false;
     return recommendations[recommendations.size() - 1].genre == genre && recommendations[recommendations.size() - 2].genre == genre;
+}
+
+struct SteamGame {
+    uint32_t appid;
+    std::string name;
+    int playtime_forever;
+};
+
+std::vector<SteamGame> getOwnedGames() {
+    std::vector<SteamGame> games;
+    std::string url = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=" + STEAM_API_KEY + "&steamid=" + STEAM_ID + "&include_appinfo=1&include_played_free_games=1&format=json";
+    std::string cache_path = "cache/owned_games.json";
+    
+    std::string json_str = fetchWithCache(url, cache_path);
+    
+    try {
+        json data = json::parse(json_str);
+        if (data.contains("response") && data["response"].contains("games")) {
+            for (const auto& g : data["response"]["games"]) {
+                SteamGame sg;
+                sg.appid = g.value("appid", (uint32_t)0);
+                sg.name = g.value("name", "Без названия");
+                sg.playtime_forever = g.value("playtime_forever", 0);
+                if (sg.playtime_forever > 0) {
+                    games.push_back(sg);
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Ошибка загрузки библиотеки: " << e.what() << "\n";
+    }
+    
+    std::sort(games.begin(), games.end(), [](const SteamGame& a, const SteamGame& b) {
+        return a.playtime_forever > b.playtime_forever;
+    });
+    return games;
 }
 
 int main() {
@@ -222,7 +260,19 @@ int main() {
     ImGui::StyleColorsDark();
 
     std::vector<Game> games = loadGames("data/games.json");
+    std::vector<SteamGame> library = getOwnedGames();
+    
+    for (auto& g : games) {
+        for (const auto& sg : library) {
+            if (sg.appid == g.appid) {
+                g.steam_hours = sg.playtime_forever / 60.0;
+                break;
+            }
+        }
+    }
+    
     std::set<std::string> completed_series = getCompletedSeries(games);
+    static bool show_library = false;
 
     std::sort(games.begin(), games.end(), [&](const Game& a, const Game& b) {
         return calculateScore(a, completed_series) > calculateScore(b, completed_series);
@@ -249,70 +299,88 @@ int main() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        ImGui::Begin("Рекомендации", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-        for (int i = 0; i < (int)recommendations.size(); i++) {
-            const auto& g = recommendations[i];
-            if (ImGui::Selectable(g.title.c_str(), selected_game == i)) {
-                selected_game = i;
-                current_achievements = loadAchievements(g.appid);
-            }
-        }
+        ImGui::Begin("TrackPlatinum", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::Checkbox("Показывать библиотеку Steam", &show_library);
         ImGui::End();
 
-        if (selected_game >= 0 && selected_game < (int)recommendations.size()) {
-            const auto& g = recommendations[selected_game];
-            ImGui::Begin(g.title.c_str());
-            if (ImGui::Button("Обновить данные")) {
-                std::string schema_cache = "cache/" + std::to_string(g.appid) + "_schema.json";
-                std::string player_cache = "cache/" + std::to_string(g.appid) + "_player.json";
-                fs::remove(schema_cache);
-                fs::remove(player_cache);
-                current_achievements = loadAchievements(g.appid);
-            }
+        if (show_library) {
+            ImGui::Begin("Библиотека Steam");
+            ImGui::Text("Всего игр с наигранными часами: %zu", library.size());
             ImGui::Separator();
-
-            int total = (int)current_achievements.size();
-            int unlocked = 0;
-            for (const auto& a : current_achievements) if (a.unlocked) unlocked++;
-            float progress = total > 0 ? (float)unlocked / total : 0.0f;
-
-            ImGui::Text("Жанр: %s", g.genre.c_str());
-            ImGui::Text("Часы: %d | Сложность: %d/10 | Интерес: %d/10", g.hours, g.difficulty, g.interest);
-            ImGui::ProgressBar(progress, ImVec2(0, 0), nullptr);
-            ImGui::SameLine();
-            ImGui::Text("%d/%d", unlocked, total);
-            ImGui::Separator();
-
-            ImGui::InputText("Поиск", search_buf, IM_ARRAYSIZE(search_buf));
-            ImGui::Checkbox("Только оставшиеся", &show_remaining_only);
-            ImGui::SameLine();
-            ImGui::Checkbox("Только скрытые", &show_hidden_only);
-            ImGui::Separator();
-
-            int shown = 0;
-            ImGui::BeginChild("AchievementsList");
-            for (const auto& ach : current_achievements) {
-                if (show_remaining_only && ach.unlocked) continue;
-                if (show_hidden_only && !ach.is_hidden) continue;
-                if (search_buf[0] && std::string(ach.name).find(search_buf) == std::string::npos) continue;
-
-                shown++;
-                if (ach.unlocked) {
-                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "[OK] %s", ach.name.c_str());
-                } else if (ach.is_hidden) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "[??] %s (СКРЫТА)", ach.name.c_str());
-                } else {
-                    ImGui::Text("[  ] %s", ach.name.c_str());
-                }
-                if (!ach.description.empty()) {
-                    ImGui::TextDisabled("    %s", ach.description.c_str());
-                }
-            }
-            if (shown == 0) {
-                ImGui::TextDisabled("Ничего не найдено по текущим фильтрам.");
+            ImGui::BeginChild("LibraryList");
+            for (const auto& g : library) {
+                ImGui::Text("%s", g.name.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("  AppID: %u | %.1f ч", g.appid, g.playtime_forever / 60.0);
             }
             ImGui::EndChild();
             ImGui::End();
+        } else {
+            ImGui::Begin("Рекомендации", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+            for (int i = 0; i < (int)recommendations.size(); i++) {
+                const auto& g = recommendations[i];
+                if (ImGui::Selectable(g.title.c_str(), selected_game == i)) {
+                    selected_game = i;
+                    current_achievements = loadAchievements(g.appid);
+                }
+            }
+            ImGui::End();
+
+            if (selected_game >= 0 && selected_game < (int)recommendations.size()) {
+                const auto& g = recommendations[selected_game];
+                ImGui::Begin(g.title.c_str());
+                if (ImGui::Button("Обновить данные")) {
+                    std::string schema_cache = "cache/" + std::to_string(g.appid) + "_schema.json";
+                    std::string player_cache = "cache/" + std::to_string(g.appid) + "_player.json";
+                    fs::remove(schema_cache);
+                    fs::remove(player_cache);
+                    current_achievements = loadAchievements(g.appid);
+                }
+                ImGui::Separator();
+
+                int total = (int)current_achievements.size();
+                int unlocked = 0;
+                for (const auto& a : current_achievements) if (a.unlocked) unlocked++;
+                float progress = total > 0 ? (float)unlocked / total : 0.0f;
+
+                ImGui::Text("Жанр: %s", g.genre.c_str());
+                ImGui::Text("Наиграно (Steam): %.1f ч | Осталось: %.1f ч", g.steam_hours, std::max(0.0, (double)g.hours - g.steam_hours));
+                ImGui::ProgressBar(progress, ImVec2(0, 0), nullptr);
+                ImGui::SameLine();
+                ImGui::Text("%d/%d", unlocked, total);
+                ImGui::Separator();
+
+                ImGui::InputText("Поиск", search_buf, IM_ARRAYSIZE(search_buf));
+                ImGui::Checkbox("Только оставшиеся", &show_remaining_only);
+                ImGui::SameLine();
+                ImGui::Checkbox("Только скрытые", &show_hidden_only);
+                ImGui::Separator();
+
+                int shown = 0;
+                ImGui::BeginChild("AchievementsList");
+                for (const auto& ach : current_achievements) {
+                    if (show_remaining_only && ach.unlocked) continue;
+                    if (show_hidden_only && !ach.is_hidden) continue;
+                    if (search_buf[0] && std::string(ach.name).find(search_buf) == std::string::npos) continue;
+
+                    shown++;
+                    if (ach.unlocked) {
+                        ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "[OK] %s", ach.name.c_str());
+                    } else if (ach.is_hidden) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "[??] %s (СКРЫТА)", ach.name.c_str());
+                    } else {
+                        ImGui::Text("[  ] %s", ach.name.c_str());
+                    }
+                    if (!ach.description.empty()) {
+                        ImGui::TextDisabled("    %s", ach.description.c_str());
+                    }
+                }
+                if (shown == 0) {
+                    ImGui::TextDisabled("Ничего не найдено по текущим фильтрам.");
+                }
+                ImGui::EndChild();
+                ImGui::End();
+            }
         }
 
         ImGui::Render();
@@ -330,5 +398,4 @@ int main() {
     ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
-   
 }
