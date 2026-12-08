@@ -222,6 +222,50 @@ std::vector<SteamGame> getOwnedGames() {
     return games;
 }
 
+
+
+
+void addGameToJson(const SteamGame& sg, const std::string& json_path) {
+    json data;
+    
+    std::ifstream file(json_path);
+    if (file.is_open()) {
+        file >> data;
+        file.close();
+    }
+    
+    for (const auto& item : data) {
+        if (item.value("appid", (uint32_t)0) == sg.appid) {
+            std::cout << "Игра уже в списке: " << sg.name << "\n";
+            return;
+        }
+    }
+    
+    json new_game;
+    new_game["title"] = sg.name;
+    new_game["series"] = nullptr;
+    new_game["genre"] = "Unknown";
+    new_game["appid"] = sg.appid;
+    new_game["hours"] = (sg.playtime_forever > 0) ? (sg.playtime_forever / 60 + 10) : 50;
+    new_game["difficulty"] = 5;
+    new_game["interest"] = 5;
+    new_game["atmosphere"] = 5;
+    new_game["online_required"] = false;
+    new_game["is_free_to_play"] = false;
+    new_game["has_voice_chat"] = false;
+    new_game["missables"] = 0;
+    new_game["playthroughs"] = 1;
+    new_game["grind_hours"] = 0;
+    new_game["done"] = false;
+    
+    data.push_back(new_game);
+    
+    std::ofstream out(json_path);
+    out << data.dump(2);
+    out.close();
+    
+    std::cout << "Добавлена игра: " << sg.name << "\n";
+}
 int main() {
     if (!glfwInit()) { std::cerr << "Failed to initialize GLFW\n"; return 1; }
 
@@ -301,6 +345,9 @@ int main() {
 
         ImGui::Begin("TrackPlatinum", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::Checkbox("Показывать библиотеку Steam", &show_library);
+        ImGui::SameLine();
+        static bool show_import = false;
+        ImGui::Checkbox("Автоимпорт", &show_import);
         ImGui::End();
 
         if (show_library) {
@@ -313,6 +360,59 @@ int main() {
                 ImGui::SameLine();
                 ImGui::TextDisabled("  AppID: %u | %.1f ч", g.appid, g.playtime_forever / 60.0);
             }
+            ImGui::EndChild();
+            ImGui::End();
+        } else if (show_import) {
+            ImGui::Begin("Автоимпорт из Steam");
+            ImGui::Text("Игры из Steam, которых нет в вашем списке:");
+            ImGui::Separator();
+            ImGui::BeginChild("ImportList");
+            
+            for (const auto& sg : library) {
+                bool already_in_json = false;
+                for (const auto& g : games) {
+                    if (g.appid == sg.appid) {
+                        already_in_json = true;
+                        break;
+                    }
+                }
+                
+                if (!already_in_json) {
+                    ImGui::Text("%s", sg.name.c_str());
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("(%.1f ч)", sg.playtime_forever / 60.0);
+                    ImGui::SameLine();
+                    
+                    std::string button_id = "Добавить##" + std::to_string(sg.appid);
+                    if (ImGui::Button(button_id.c_str())) {
+                        addGameToJson(sg, "data/games.json");
+                        games = loadGames("data/games.json");
+                        completed_series = getCompletedSeries(games);
+                        
+                        for (auto& g : games) {
+                            for (const auto& s : library) {
+                                if (s.appid == g.appid) {
+                                    g.steam_hours = s.playtime_forever / 60.0;
+                                    break;
+                                }
+                            }
+                        }
+                        
+                        std::sort(games.begin(), games.end(), [&](const Game& a, const Game& b) {
+                            return calculateScore(a, completed_series) > calculateScore(b, completed_series);
+                        });
+                        
+                        recommendations.clear();
+                        for (const auto& g : games) {
+                            double score = calculateScore(g, completed_series);
+                            if (score <= 0) continue;
+                            if (isGenreStreak(recommendations, g.genre)) continue;
+                            recommendations.push_back(g);
+                        }
+                    }
+                }
+            }
+            
             ImGui::EndChild();
             ImGui::End();
         } else {
